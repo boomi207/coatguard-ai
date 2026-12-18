@@ -1,0 +1,10 @@
+# CoatGuard AI - app (upload, backend, review, history)
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+streamlit>=1.40
+requests>=2.31
+pillow>=10.0
+numpy>=1.26
+pandas>=2.0
+opencv-python>=4.9

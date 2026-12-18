@@ -1,0 +1,5 @@
+# CoatGuard AI - model training (only needed for python ml/train.py)
+-r requirements.txt
+torch>=2.2
+torchvision>=0.17
+scikit-learn>=1.4

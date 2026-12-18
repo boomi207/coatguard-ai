@@ -1,0 +1,23 @@
+﻿# Python environment and cache
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local database and uploaded images
+data/*.db
+uploads/*
+
+# Generated image-processing outputs
+dataset_blurred/
+dataset_edges/
+dataset_prepared/
+dataset_processed/
+dataset_threshold/
+
+# Local reports and temporary files
+reports/
+overlay_test.png
+# Externally downloaded images - pending license review
+assets/
+dataset/
+training_data/
