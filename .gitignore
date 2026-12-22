@@ -1,23 +1,40 @@
-﻿# Python environment and cache
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+
+# Python
 .venv/
+venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
-# Local database and uploaded images
-data/*.db
-uploads/*
+# Node
+node_modules/
+dist/
+.vite/
 
-# Generated image-processing outputs
-dataset_blurred/
-dataset_edges/
-dataset_prepared/
-dataset_processed/
-dataset_threshold/
+# Secrets
+.env
+.env.*
+!.env.example
 
-# Local reports and temporary files
-reports/
-overlay_test.png
-# Externally downloaded images - pending license review
-assets/
+# Database and user data
+*.db
+*.sqlite
+*.sqlite3
+data/
+uploads/
+
+# Large datasets and generated files
 dataset/
-training_data/
+dataset_*/
+reports/
+*.log
+overlay_test.png
+
+# IDE
+.vscode/
+.idea/

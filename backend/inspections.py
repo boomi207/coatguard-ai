@@ -7,9 +7,10 @@ This router is added to the main app with two lines at the end of main.py.
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from backend.auth import get_current_user
 
 from backend import database as db
 from backend import highlight, inference
@@ -18,7 +19,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = PROJECT_ROOT / "uploads"
 SAFE_NAME = re.compile(r"^[0-9a-f]{32}\.(jpg|jpeg|png)$")
 
-router = APIRouter(tags=["inspections"])
+router = APIRouter(
+    tags=["inspections"],
+    dependencies=[Depends(get_current_user)],
+)
 db.init_db()
 
 

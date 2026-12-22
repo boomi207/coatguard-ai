@@ -9,8 +9,8 @@ from uuid import uuid4
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
-
 from backend.inspections import router as inspections_router
+from backend.auth import router as auth_router
 
 
 app = FastAPI(
@@ -191,3 +191,4 @@ def delete_uploaded_image(filename: str):
 
 
 app.include_router(inspections_router)
+app.include_router(auth_router)
