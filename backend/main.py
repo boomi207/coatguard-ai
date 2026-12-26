@@ -6,11 +6,12 @@ from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from backend.inspections import router as inspections_router
-from backend.auth import router as auth_router
+from backend.auth import get_current_user, router as auth_router
+from backend import database as db
 
 
 app = FastAPI(
@@ -29,6 +30,7 @@ MAX_FILE_SIZE = 10 * 1024 * 1024
 MAX_PIXELS = 50_000_000
 
 SAFE_NAME = re.compile(r"^[0-9a-f]{32}\.(jpg|jpeg|png)$")
+SIGNED_IN = [Depends(get_current_user)]
 
 
 def _get_existing_image(filename: str) -> Path:
@@ -90,7 +92,7 @@ def health_check():
     return {"status": "healthy"}
 
 
-@app.post("/upload")
+@app.post("/upload", dependencies=SIGNED_IN)
 async def upload_image(file: UploadFile = File(...)):
     original_name = file.filename or ""
     extension = Path(original_name).suffix.lower()
@@ -130,7 +132,7 @@ async def upload_image(file: UploadFile = File(...)):
     }
 
 
-@app.get("/uploads")
+@app.get("/uploads", dependencies=SIGNED_IN)
 def list_uploaded_images():
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -146,7 +148,7 @@ def list_uploaded_images():
     }
 
 
-@app.get("/uploads/{filename}/info")
+@app.get("/uploads/{filename}/info", dependencies=SIGNED_IN)
 def get_image_info(filename: str):
     file_path = _get_existing_image(filename)
 
@@ -173,14 +175,20 @@ def get_image_info(filename: str):
     return info
 
 
-@app.get("/uploads/{filename}")
+@app.get("/uploads/{filename}", dependencies=SIGNED_IN)
 def view_uploaded_image(filename: str):
     return FileResponse(_get_existing_image(filename))
 
 
-@app.delete("/uploads/{filename}")
+@app.delete("/uploads/{filename}", dependencies=SIGNED_IN)
 def delete_uploaded_image(filename: str):
     file_path = _get_existing_image(filename)
+    with db.get_conn() as conn:
+        used = conn.execute(
+            "SELECT 1 FROM inspections WHERE image_filename = ?", (file_path.name,)
+        ).fetchone()
+    if used:
+        raise HTTPException(status_code=409, detail="Image belongs to an inspection record.")
     file_path.unlink()
 
     return {

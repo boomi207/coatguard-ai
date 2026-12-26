@@ -5,6 +5,8 @@ import hashlib
 import hmac
 import os
 import secrets
+import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -228,9 +230,52 @@ def signup(body: SignupInput, response: Response):
     }
 
 
+def require_admin(request: Request):
+    user = get_current_user(request)
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required.")
+    return user
+
+
+@router.get("/inspectors")
+def list_inspectors(request: Request):
+    require_admin(request)
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT * FROM users ORDER BY id").fetchall()
+    return {"inspectors": [public_user(row) for row in rows]}
+
+
+@router.post("/inspectors", status_code=201)
+def create_inspector(body: SignupInput, request: Request):
+    require_admin(request)
+    email = str(body.email).strip().lower()
+    name = body.display_name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Full name is required.")
+    salt, digest = hash_password(body.password)
+    try:
+        with db.get_conn() as conn:
+            conn.execute(
+                "INSERT INTO users (email, display_name, password_salt, password_hash, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (email, name, salt, digest, now_utc().isoformat()),
+            )
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="That email is already registered.")
+    return {"message": "Inspector account created."}
+
+
+# Failed logins per email, kept in memory (enough for a single server process).
+FAILED_LOGINS: dict[str, list[float]] = {}
+MAX_FAILURES, WINDOW_SECONDS = 5, 300
+
+
 @router.post("/login")
 def login(body: LoginInput, response: Response):
     email = str(body.email).strip().lower()
+    recent = [t for t in FAILED_LOGINS.get(email, []) if time.time() - t < WINDOW_SECONDS]
+    if len(recent) >= MAX_FAILURES:
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again in 5 minutes.")
 
     with db.get_conn() as conn:
         row = conn.execute(
@@ -247,11 +292,13 @@ def login(body: LoginInput, response: Response):
             row["password_hash"],
         )
     ):
+        FAILED_LOGINS[email] = recent + [time.time()]
         raise HTTPException(
             status_code=401,
             detail="Invalid email or password.",
         )
 
+    FAILED_LOGINS.pop(email, None)
     create_session(row["id"], response)
 
     return {"user": public_user(row)}

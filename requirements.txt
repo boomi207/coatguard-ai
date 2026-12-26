@@ -1,5 +1,6 @@
 # CoatGuard AI - app (upload, backend, review, history)
 fastapi>=0.110
+email-validator>=2.0
 uvicorn>=0.29
 python-multipart>=0.0.9
 streamlit>=1.40

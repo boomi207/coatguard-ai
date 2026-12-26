@@ -25,7 +25,7 @@ def find_candidate_regions(image_bytes: bytes) -> dict:
 
     oh, ow = original.shape[:2]
     scale = min(1.0, MAX_SIDE / max(oh, ow))
-    small = cv2.resize(original, (int(ow * scale), int(oh * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else original
+    small = cv2.resize(original, (max(1, int(ow * scale)), max(1, int(oh * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else original
     h, w = small.shape[:2]
 
     # Scratches and chips on dark / coloured paint show up as marks that are

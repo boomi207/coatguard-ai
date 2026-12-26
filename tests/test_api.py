@@ -2,7 +2,7 @@
 import io
 import sys
 
-import requests
+from _auth import client as requests
 from PIL import Image
 
 BASE = "http://127.0.0.1:8000"

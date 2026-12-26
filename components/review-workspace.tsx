@@ -6,7 +6,7 @@ import { mutate } from "swr"
 import { API, requestJson, type Inspection } from "@/lib/api"
 
 export function ReviewWorkspace({ record, onBack, onSaved, notify }: { record: Inspection; onBack: () => void; onSaved: (record: Inspection) => void; notify: (message: string) => void }) {
-  const [decision, setDecision] = useState(record.inspector_decision || "Accepted")
+  const [decision, setDecision] = useState(record.inspection_status === "Reviewed" ? record.inspector_decision || "Accepted" : "Accepted")
   const [correction, setCorrection] = useState(record.human_correction || "")
   const [notes, setNotes] = useState(record.inspector_notes || "")
   const [saving, setSaving] = useState(false)

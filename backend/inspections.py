@@ -35,7 +35,6 @@ class NewInspection(BaseModel):
 
 class ReviewIn(BaseModel):
     decision: str = Field(..., description="Accepted, Rejected or Corrected")
-    inspector_name: str = Field(..., max_length=80)
     human_correction: str | None = Field(None, description="Required when decision is Corrected")
     inspector_notes: str = Field("", max_length=2000)
 
@@ -86,12 +85,12 @@ def get_inspection(inspection_id: str):
 
 
 @router.put("/inspections/{inspection_id}/review")
-def review_inspection(inspection_id: str, body: ReviewIn):
+def review_inspection(inspection_id: str, body: ReviewIn, user: dict = Depends(get_current_user)):
     try:
         return db.save_review(
             inspection_id,
             body.decision,
-            body.inspector_name,
+            user["display_name"],
             body.human_correction,
             body.inspector_notes,
         )

@@ -117,6 +117,8 @@ def create_inspection(
     prefix = f"INSP-{today}-"
 
     with get_conn() as conn:
+        # Lock first so two requests cannot pick the same sequence number.
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             """
             SELECT MAX(inspection_id) AS m

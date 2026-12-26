@@ -4,7 +4,7 @@ import io
 import sys
 
 import numpy as np
-import requests
+from _auth import client as requests
 from PIL import Image, ImageDraw
 
 BASE = "http://127.0.0.1:8000"
@@ -63,7 +63,7 @@ else:
 rv = requests.put(f"{BASE}/inspections/{id1}/review", json={"decision": "Corrected", "inspector_name": "T", "human_correction": "Surface Scratches"}).json()
 requests.post(f"{BASE}/inspections/{id1}/analyze")
 after = requests.get(f"{BASE}/inspections/{id1}").json()
-check("re-analysis never touches the human review", after["human_correction"] == "Surface Scratches" and after["inspector_decision"] == "Corrected" and after["inspector_name"] == "T", after)
+check("re-analysis never touches the human review", after["human_correction"] == "Surface Scratches" and after["inspector_decision"] == "Corrected" and after["inspector_name"] == "Tester", after)
 
 o = requests.get(f"{BASE}/inspections/{id1}/overlay")
 check("overlay is a PNG image", o.ok and o.headers["content-type"] == "image/png" and o.content[:4] == b"\x89PNG")

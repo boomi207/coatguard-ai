@@ -34,7 +34,7 @@ export type UploadResult = { filename: string; original_filename: string; width:
 export type AnalysisResult = {
   inspection: Inspection
   model: ModelStatus
-  prediction: { prediction: string; confidence: number; model_version: string } | null
+  prediction: { prediction: string; confidence: number; model_version: string; reliable?: boolean; reliability_note?: string } | null
   candidate_regions: { region_count?: number; count?: number; regions?: Array<Record<string, unknown>>; [key: string]: unknown }
 }
 
