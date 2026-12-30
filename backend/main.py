@@ -1,6 +1,4 @@
-
-"""CoatGuard AI - FastAPI backend (image upload and file management)."""
-
+import os
 import re
 from io import BytesIO
 from pathlib import Path
@@ -8,8 +6,8 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from PIL import Image, UnidentifiedImageError
-from backend.inspections import router as inspections_router
+from PIL import Image, ImageOps, UnidentifiedImageError
+from backend.inspections import register_upload as register_pending_upload, router as inspections_router
 from backend.auth import get_current_user, router as auth_router
 from backend import database as db
 
@@ -21,7 +19,7 @@ app = FastAPI(
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-UPLOAD_DIR = PROJECT_ROOT / "uploads"
+UPLOAD_DIR = Path(os.environ.get("COATGUARD_UPLOAD_DIR", PROJECT_ROOT / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png"}
@@ -43,16 +41,19 @@ def _get_existing_image(filename: str) -> Path:
 
 
 def _read_image_details(content: bytes) -> dict:
-    """Validate uploaded image content and return its details."""
+    """Validate uploaded image content and return its displayed dimensions."""
     try:
         with Image.open(BytesIO(content)) as probe:
             image_format = probe.format
-            width, height = probe.size
             probe.verify()
+        with Image.open(BytesIO(content)) as image:
+            oriented = ImageOps.exif_transpose(image)
+            width, height = oriented.size
     except (
         UnidentifiedImageError,
         OSError,
         ValueError,
+        SyntaxError,
         Image.DecompressionBombError,
     ):
         raise HTTPException(
@@ -79,6 +80,31 @@ def _read_image_details(content: bytes) -> dict:
     }
 
 
+def _normalize_orientation(content: bytes, image_format: str) -> bytes:
+    """Bake EXIF orientation into the stored image when it is needed."""
+    try:
+        with Image.open(BytesIO(content)) as image:
+            if image.getexif().get(274) in (None, 1):
+                return content
+            oriented = ImageOps.exif_transpose(image)
+            buffer = BytesIO()
+            if image_format == "JPEG":
+                oriented.convert("RGB").save(buffer, format="JPEG", quality=95)
+            else:
+                oriented.save(buffer, format="PNG", optimize=True)
+            return buffer.getvalue()
+    except (
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+    ) as error:
+        raise HTTPException(
+            status_code=400,
+            detail="File is not a valid image. Please upload a real JPG or PNG.",
+        ) from error
+
+
 @app.get("/")
 def home():
     return {
@@ -93,7 +119,7 @@ def health_check():
 
 
 @app.post("/upload", dependencies=SIGNED_IN)
-async def upload_image(file: UploadFile = File(...)):
+async def upload_image(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
     original_name = file.filename or ""
     extension = Path(original_name).suffix.lower()
 
@@ -115,10 +141,12 @@ async def upload_image(file: UploadFile = File(...)):
         )
 
     details = _read_image_details(content)
+    content = _normalize_orientation(content, details["format"])
 
     safe_extension = FORMAT_TO_EXTENSION[details["format"]]
     safe_filename = f"{uuid4().hex}{safe_extension}"
     (UPLOAD_DIR / safe_filename).write_bytes(content)
+    register_pending_upload(safe_filename, user["id"])
 
     return {
         "message": "Image uploaded successfully",
@@ -161,9 +189,10 @@ def get_image_info(filename: str):
 
     try:
         with Image.open(file_path) as img:
+            oriented = ImageOps.exif_transpose(img)
             info.update({
-                "width": img.width,
-                "height": img.height,
+                "width": oriented.width,
+                "height": oriented.height,
                 "format": img.format,
             })
     except (UnidentifiedImageError, OSError):

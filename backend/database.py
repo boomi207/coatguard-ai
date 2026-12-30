@@ -53,6 +53,23 @@ CREATE TABLE IF NOT EXISTS inspections (
     inspection_status TEXT NOT NULL DEFAULT 'Pending Review'
 );
 
+CREATE TABLE IF NOT EXISTS inspection_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inspection_id TEXT NOT NULL,
+    reviewer_user_id INTEGER,
+    reviewer_name TEXT NOT NULL DEFAULT '',
+    decision TEXT NOT NULL,
+    human_correction TEXT,
+    inspector_notes TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL,
+    legacy INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS inspection_counters (
+    day TEXT PRIMARY KEY,
+    next_seq INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_insp_date
 ON inspections(upload_date);
 
@@ -89,6 +106,61 @@ def init_db() -> None:
     """Create database tables and indexes."""
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+        _backfill_inspection_counters(conn)
+        _backfill_legacy_reviews(conn)
+
+
+def _backfill_inspection_counters(conn: sqlite3.Connection) -> None:
+    """Seed per-day ID counters from existing inspection IDs without lowering them."""
+    best: dict[str, int] = {}
+    for row in conn.execute("SELECT inspection_id FROM inspections"):
+        inspection_id = row["inspection_id"]
+        if not inspection_id.startswith("INSP-") or len(inspection_id) <= 14:
+            continue
+        day = inspection_id[5:13]
+        suffix = inspection_id[14:]
+        if len(day) == 8 and day.isdigit() and suffix.isdigit():
+            best[day] = max(best.get(day, 0), int(suffix))
+    for day, seq in best.items():
+        conn.execute(
+            """
+            INSERT INTO inspection_counters (day, next_seq)
+            VALUES (?, ?)
+            ON CONFLICT(day) DO UPDATE SET next_seq = MAX(next_seq, excluded.next_seq)
+            """,
+            (day, seq),
+        )
+
+
+def _backfill_legacy_reviews(conn: sqlite3.Connection) -> None:
+    """Preserve pre-history reviews as legacy rows with unknown user identity."""
+    conn.execute(
+        """
+        INSERT INTO inspection_reviews (
+            inspection_id,
+            reviewer_user_id,
+            reviewer_name,
+            decision,
+            human_correction,
+            inspector_notes,
+            reviewed_at,
+            legacy
+        )
+        SELECT
+            inspection_id,
+            NULL,
+            inspector_name,
+            inspector_decision,
+            human_correction,
+            inspector_notes,
+            COALESCE(reviewed_at, ?),
+            1
+        FROM inspections
+        WHERE inspection_status = 'Reviewed'
+          AND inspection_id NOT IN (SELECT inspection_id FROM inspection_reviews)
+        """,
+        (_now(),),
+    )
 
 
 def _now() -> str:
@@ -117,22 +189,18 @@ def create_inspection(
     prefix = f"INSP-{today}-"
 
     with get_conn() as conn:
-        # Lock first so two requests cannot pick the same sequence number.
+        # Allocate and insert atomically so concurrent creates cannot reuse an ID.
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
+        seq_row = conn.execute(
             """
-            SELECT MAX(inspection_id) AS m
-            FROM inspections
-            WHERE inspection_id LIKE ?
+            INSERT INTO inspection_counters (day, next_seq)
+            VALUES (?, 1)
+            ON CONFLICT(day) DO UPDATE SET next_seq = next_seq + 1
+            RETURNING next_seq
             """,
-            (prefix + "%",),
+            (today,),
         ).fetchone()
-
-        seq = (
-            int(row["m"].split("-")[-1]) + 1
-            if row["m"]
-            else 1
-        )
+        seq = int(seq_row["next_seq"]) if seq_row else 1
 
         inspection_id = f"{prefix}{seq:04d}"
 
@@ -257,6 +325,7 @@ def save_review(
     inspector_name: str,
     human_correction: str | None = None,
     inspector_notes: str = "",
+    reviewer_user_id: int | None = None,
 ) -> dict:
     """Save human review without changing AI prediction."""
 
@@ -274,14 +343,12 @@ def save_review(
                 "A corrected review needs a valid defect class."
             )
 
-    elif (
-        human_correction is not None
-        and human_correction not in DEFECT_CLASSES
-    ):
+    elif human_correction is not None:
         raise ValueError(
-            f"Unknown defect class: {human_correction}"
+            "human_correction is only allowed when decision is Corrected."
         )
 
+    reviewed_at = _now()
     with get_conn() as conn:
         cur = conn.execute(
             """
@@ -300,7 +367,7 @@ def save_review(
                 human_correction,
                 inspector_name.strip(),
                 inspector_notes.strip(),
-                _now(),
+                reviewed_at,
                 inspection_id,
             ),
         )
@@ -308,7 +375,48 @@ def save_review(
         if cur.rowcount == 0:
             raise LookupError("Inspection not found.")
 
+        conn.execute(
+            """
+            INSERT INTO inspection_reviews (
+                inspection_id,
+                reviewer_user_id,
+                reviewer_name,
+                decision,
+                human_correction,
+                inspector_notes,
+                reviewed_at,
+                legacy
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                inspection_id,
+                reviewer_user_id,
+                inspector_name.strip(),
+                decision,
+                human_correction,
+                inspector_notes.strip(),
+                reviewed_at,
+                1 if reviewer_user_id is None else 0,
+            ),
+        )
+
     return get_inspection(inspection_id)
+
+
+def list_review_history(inspection_id: str) -> list[dict]:
+    """Return immutable review history for an inspection, oldest first."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM inspection_reviews
+            WHERE inspection_id = ?
+            ORDER BY id
+            """,
+            (inspection_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def set_ai_result(
@@ -366,6 +474,15 @@ def delete_inspection(inspection_id: str) -> bool:
         )
 
     return cur.rowcount > 0
+
+
+def image_has_inspection(image_filename: str) -> bool:
+    """Return True when an inspection already references this image filename."""
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT 1 FROM inspections WHERE image_filename = ? LIMIT 1",
+            (image_filename,),
+        ).fetchone() is not None
 
 
 def get_stats() -> dict:

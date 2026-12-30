@@ -24,6 +24,7 @@ edges or dirt, so the inspector must confirm every mark.
 ## Requirements
 
 - Windows, Python 3.10 or newer
+- Node.js 20.19 or newer (or 22.12+) and npm
 
 ## Setup (first time)
 
@@ -33,11 +34,13 @@ Open PowerShell in the project folder, then run these one at a time:
 python -m venv .venv
 .venv\Scripts\activate
 python -m pip install -r requirements.txt
+npm install
 ```
 
 ## Run
 
-You need two terminals, both inside the project folder with `.venv` active.
+You need two terminals, both inside the project folder. Activate `.venv` in the
+backend terminal; the frontend terminal only needs Node.js/npm.
 
 Terminal 1 (backend):
 
@@ -48,11 +51,14 @@ python -m uvicorn backend.main:app --reload
 Terminal 2 (frontend):
 
 ```powershell
-python -m streamlit run app.py
+npm run dev
 ```
 
+- React app: http://localhost:5173
 - Backend API docs: http://127.0.0.1:8000/docs
-- App: http://localhost:8501
+
+The Vite dev server proxies `/api/backend` to the FastAPI backend, so the React
+app and API can run on different ports during development.
 
 ## How to use
 
@@ -65,11 +71,19 @@ Data is stored in `data/coatguard.db`. Uploaded photos are in `uploads/`.
 
 ## Tests
 
-With the backend stopped, run:
+These checks use temporary data and do not need the backend running:
 
 ```powershell
-python tests\test_api.py
 python tests\test_database.py
+python tests\test_image_processing.py
+python tests\test_auth.py
+```
+
+The API checks need the backend running and a test account password:
+
+```powershell
+$env:COATGUARD_TEST_PASSWORD = "your-test-password-123"
+python tests\test_api.py
 python tests\test_inspections_api.py
 python tests\test_ai_api.py
 ```
@@ -91,9 +105,11 @@ accuracy, precision, recall, F1 and a confusion matrix.
 ## Project layout
 
 ```text
-app.py            Streamlit entry point
-frontend/         Streamlit pages and backend client
-backend/          FastAPI app, database, highlight and inference code
+index.html, main.tsx, components/, lib/, styles.css, vite.config.mjs
+                 Canonical React + Vite frontend (repository root)
+frontend/         Stale duplicate React copy — do not run; kept for reference
+app.py            Legacy Streamlit entry point — currently broken/not maintained
+backend/          FastAPI app, database, auth, highlight and inference code
 ml/               dataset audit and training scripts
 tests/            automated checks
 training_data/    your labelled photos (class folders)

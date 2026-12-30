@@ -38,3 +38,10 @@ overlay_test.png
 # IDE
 .vscode/
 .idea/
+
+# Local training data and models
+training_data/
+models/
+
+# Local backup files
+current_changes_backup.txt

@@ -1,11 +1,12 @@
 ﻿"""Automatic API test. Run while the backend is running:  python tests/test_api.py"""
 import io
+import os
 import sys
 
 from _auth import client as requests
 from PIL import Image
 
-BASE = "http://127.0.0.1:8000"
+BASE = os.environ.get("COATGUARD_API_BASE", "http://127.0.0.1:8000")
 results = []
 
 
@@ -18,6 +19,14 @@ def make_image(fmt="PNG", size=(64, 48)):
     buf = io.BytesIO()
     Image.new("RGB", size, (30, 60, 160)).save(buf, fmt)
     return buf.getvalue()
+
+
+def corrupt_png():
+    data = bytearray(make_image("PNG"))
+    pos = data.find(b"IDAT")
+    if pos != -1:
+        data[pos + 12] ^= 0xFF
+    return bytes(data)
 
 
 r = requests.get(f"{BASE}/health"); check("GET /health", r.status_code == 200 and r.json()["status"] == "healthy")
@@ -36,6 +45,8 @@ r = requests.post(f"{BASE}/upload", files={"file": ("notes.txt", b"hello", "text
 check("reject .txt", r.status_code == 400)
 r = requests.post(f"{BASE}/upload", files={"file": ("fake.png", b"this is not an image", "image/png")})
 check("reject fake .png (not a real image)", r.status_code == 400, r.text)
+r = requests.post(f"{BASE}/upload", files={"file": ("corrupt.png", corrupt_png(), "image/png")})
+check("reject corrupt PNG", r.status_code == 400 and "not a valid image" in r.text.lower(), r.text[:160])
 r = requests.post(f"{BASE}/upload", files={"file": ("empty.png", b"", "image/png")})
 check("reject empty file", r.status_code == 400)
 r = requests.post(f"{BASE}/upload", files={"file": ("big.png", b"0" * (10 * 1024 * 1024 + 5), "image/png")})

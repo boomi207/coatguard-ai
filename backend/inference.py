@@ -84,7 +84,7 @@ def predict(image_bytes: bytes) -> dict:
     """Run the real model on one image. Raises ModelNotAvailable if there is none."""
     b = _load()
     import torch
-    from PIL import Image
+    from PIL import Image, ImageOps
     from torchvision import transforms
 
     c = b["checkpoint"]
@@ -95,7 +95,7 @@ def predict(image_bytes: bytes) -> dict:
         transforms.Normalize(c.get("mean", [0.485, 0.456, 0.406]), c.get("std", [0.229, 0.224, 0.225])),
     ])
     with Image.open(io.BytesIO(image_bytes)) as img:
-        x = tf(img.convert("RGB")).unsqueeze(0)
+        x = tf(ImageOps.exif_transpose(img).convert("RGB")).unsqueeze(0)
     with torch.no_grad():
         probs = torch.softmax(b["model"](x), dim=1)[0].tolist()
 

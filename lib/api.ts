@@ -40,6 +40,26 @@ export type AnalysisResult = {
 
 export const API = "/api/backend"
 
+type UnauthorizedHandler = () => void
+let unauthorizedHandler: UnauthorizedHandler | null = null
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  unauthorizedHandler = handler
+}
+
+const PUBLIC_AUTH_PATHS = ["/auth/login", "/auth/signup", "/auth/status", "/auth/me", "/auth/logout"]
+
+function isPublicAuthPath(path: string) {
+  const normalized = path.startsWith(API) ? path.slice(API.length) : path
+  return PUBLIC_AUTH_PATHS.some((publicPath) => normalized === publicPath || normalized.startsWith(`${publicPath}?`))
+}
+
+function handleUnauthorizedResponse(status: number, path: string) {
+  if (status === 401 && !isPublicAuthPath(path)) {
+    try { unauthorizedHandler?.() } catch {}
+  }
+}
+
 function responseError(payload: unknown, status: number) {
   const detail = payload && typeof payload === "object" && "detail" in payload ? (payload as { detail: unknown }).detail : payload
   return Array.isArray(detail) ? detail.map((item) => typeof item === "object" && item && "msg" in item ? String(item.msg) : String(item)).join("; ") : String(detail || `Request failed (${status})`)
@@ -50,7 +70,10 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
   const response = await fetch(url, { credentials: "same-origin", ...init })
   const contentType = response.headers.get("content-type") ?? ""
   const payload = contentType.includes("application/json") ? await response.json() : await response.text()
-  if (!response.ok) throw new Error(responseError(payload, response.status))
+  if (!response.ok) {
+    handleUnauthorizedResponse(response.status, path)
+    throw new Error(responseError(payload, response.status))
+  }
   return payload as T
 }
 
@@ -70,7 +93,10 @@ export function uploadFile(file: File, onProgress?: (percent: number) => void): 
         try { payload = JSON.parse(request.responseText) } catch { payload = request.responseText }
       }
       if (request.status >= 200 && request.status < 300) resolve(payload as UploadResult)
-      else reject(new Error(responseError(payload, request.status)))
+      else {
+        handleUnauthorizedResponse(request.status, "/upload")
+        reject(new Error(responseError(payload, request.status)))
+      }
     })
     const form = new FormData()
     form.append("file", file)

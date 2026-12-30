@@ -1,7 +1,7 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import useSWR, { mutate } from "swr"
 import { Shield, LoaderCircle, LogIn, UserPlus } from "lucide-react"
-import { API, requestJson, type InspectorAccount } from "@/lib/api"
+import { API, requestJson, setUnauthorizedHandler, type InspectorAccount } from "@/lib/api"
 import { DashboardShell } from "@/components/dashboard-shell"
 
 type AuthUser = Pick<InspectorAccount, "id" | "email" | "display_name" | "role">
@@ -17,6 +17,14 @@ export function AuthGate() {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [signedOut, setSignedOut] = useState(false)
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setSignedOut(true)
+      void mutate(`${API}/auth/me`, undefined, { revalidate: false })
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -45,7 +53,9 @@ export function AuthGate() {
   }
 
   async function logout() {
-    await requestJson<void>("/auth/logout", { method: "POST" })
+    try {
+      await requestJson<void>("/auth/logout", { method: "POST" })
+    } catch {}
     setSignedOut(true)
     await mutate(`${API}/auth/me`, undefined, { revalidate: false })
     await mutate(`${API}/auth/status`)
@@ -69,7 +79,7 @@ export function AuthGate() {
     <form className="form-grid auth-form" onSubmit={submit}>
       {selectedMode === "setup" && <div><label className="field-label" htmlFor="display_name">Full name</label><input id="display_name" name="display_name" className="field-input" autoComplete="name" maxLength={80} required /></div>}
       <div><label className="field-label" htmlFor="email">Work email</label><input id="email" name="email" className="field-input" type="email" autoComplete="username" maxLength={254} required /></div>
-      <div><label className="field-label" htmlFor="password">Password</label><input id="password" name="password" className="field-input" type="password" autoComplete={selectedMode === "setup" ? "new-password" : "current-password"} minLength={12} maxLength={128} required /><p className="help-text">Use at least 12 characters.</p></div>
+      <div><label className="field-label" htmlFor="password">Password</label><input id="password" name="password" className="field-input" type="password" autoComplete={selectedMode === "setup" ? "new-password" : "current-password"} minLength={selectedMode === "setup" ? 12 : 1} maxLength={128} required />{selectedMode === "setup" && <p className="help-text">Use at least 12 characters.</p>}</div>
       <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={15} /> : selectedMode === "setup" ? <UserPlus size={15} /> : <LogIn size={15} />}{selectedMode === "setup" ? "Create administrator account" : "Sign in"}</button>
     </form>
     {canSetup && <button className="auth-switch" type="button" onClick={() => { setMode(selectedMode === "setup" ? "login" : "setup"); setError("") }}>{selectedMode === "setup" ? "Already configured? Sign in" : "First time here? Set up administrator"}</button>}

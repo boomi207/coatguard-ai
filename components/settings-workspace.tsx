@@ -1,7 +1,8 @@
 import { useState } from "react"
 import useSWR, { mutate } from "swr"
-import { Activity, Check, CircleHelp, LoaderCircle, RefreshCw, ShieldAlert, UserPlus } from "lucide-react"
+import { Activity, Check, CircleHelp, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, ShieldAlert, UserPlus } from "lucide-react"
 import { API, requestJson, type InspectionStats, type InspectorAccount, type ModelStatus } from "@/lib/api"
+import { PASSWORD_RESET_MAX_LENGTH, PASSWORD_RESET_MIN_LENGTH, buildPasswordResetPayload, passwordResetError } from "@/lib/password-reset"
 
 export function SettingsWorkspace({ user, health, model, stats, loadingHealth, loadingModel, onRefresh }: {
   user: Pick<InspectorAccount, "id" | "email" | "display_name" | "role">
@@ -17,7 +18,12 @@ export function SettingsWorkspace({ user, health, model, stats, loadingHealth, l
   const [accountError, setAccountError] = useState("")
   const [accountNotice, setAccountNotice] = useState("")
   const [creatingAccount, setCreatingAccount] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetError, setResetError] = useState("")
+  const [resetNotice, setResetNotice] = useState("")
+  const [showResetPasswords, setShowResetPasswords] = useState(false)
   const { data: accountData } = useSWR<{ inspectors: InspectorAccount[] }>(user.role === "admin" ? `${API}/auth/inspectors` : null, (url: string) => requestJson<{ inspectors: InspectorAccount[] }>(url))
+  const resetTargets = (accountData?.inspectors ?? []).filter((account) => account.active === 1 && account.email.toLowerCase() !== user.email.toLowerCase())
   const apiAvailable = health?.status === "healthy"
   const modelAvailable = model?.available === true || model?.status === "available"
 
@@ -45,6 +51,43 @@ export function SettingsWorkspace({ user, health, model, stats, loadingHealth, l
       await mutate(`${API}/auth/inspectors`)
     } catch (cause) { setAccountError(cause instanceof Error ? cause.message : "Inspector account could not be created.") }
     finally { setCreatingAccount(false) }
+  }
+
+  async function resetPassword(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (resetting) return
+    setResetError("")
+    setResetNotice("")
+    const formElement = event.currentTarget
+    const form = new FormData(formElement)
+    const email = String(form.get("reset_target") ?? "").trim()
+    const newPassword = String(form.get("reset_new_password") ?? "")
+    const confirmPassword = String(form.get("reset_confirm_password") ?? "")
+    const validationError = passwordResetError(newPassword, confirmPassword)
+    if (validationError) {
+      setResetError(validationError)
+      return
+    }
+    if (!email) {
+      setResetError("Select a user account.")
+      return
+    }
+    setResetting(true)
+    try {
+      await requestJson("/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPasswordResetPayload(email, newPassword)),
+      })
+      formElement.reset()
+      setShowResetPasswords(false)
+      setResetNotice("Password reset successfully. The selected user's existing sessions were signed out.")
+      await mutate(`${API}/auth/inspectors`)
+    } catch (cause) {
+      setResetError(cause instanceof Error ? cause.message : "Password reset could not be completed.")
+    } finally {
+      setResetting(false)
+    }
   }
 
   return <>
@@ -75,6 +118,17 @@ export function SettingsWorkspace({ user, health, model, stats, loadingHealth, l
             <div><label className="field-label" htmlFor="new_email">Work email</label><input id="new_email" name="new_email" className="field-input" type="email" maxLength={254} required /></div>
             <div><label className="field-label" htmlFor="new_password">Initial password</label><input id="new_password" name="new_password" className="field-input" type="password" minLength={12} maxLength={128} required /><p className="help-text">Share this via a secure channel.</p></div>
             <button className="button button-primary" type="submit" disabled={creatingAccount}>{creatingAccount ? <LoaderCircle className="spin" size={14} /> : <UserPlus size={14} />} Create inspector account</button>
+          </form>
+          <div className="detail-row"><strong className="panel-title">Reset password</strong><span className="detail-value">Target user's existing sessions will be signed out.</span></div>
+          {resetError && <div className="error-banner" role="alert">{resetError}</div>}
+          {resetNotice && <div className="notice" role="status">{resetNotice}</div>}
+          <form className="form-grid account-form" onSubmit={resetPassword}>
+            <div><label className="field-label" htmlFor="reset_target">User account</label><select id="reset_target" name="reset_target" className="field-input" defaultValue="" required><option value="" disabled>Select a user</option>{resetTargets.map((account) => <option key={account.id} value={account.email}>{account.display_name} — {account.email}</option>)}</select></div>
+            <div><label className="field-label" htmlFor="reset_new_password">New password</label><input id="reset_new_password" name="reset_new_password" className="field-input" type={showResetPasswords ? "text" : "password"} minLength={PASSWORD_RESET_MIN_LENGTH} maxLength={PASSWORD_RESET_MAX_LENGTH} autoComplete="new-password" required /></div>
+            <div><label className="field-label" htmlFor="reset_confirm_password">Confirm new password</label><input id="reset_confirm_password" name="reset_confirm_password" className="field-input" type={showResetPasswords ? "text" : "password"} minLength={PASSWORD_RESET_MIN_LENGTH} maxLength={PASSWORD_RESET_MAX_LENGTH} autoComplete="new-password" required /></div>
+            <label className="field-label" htmlFor="show_reset_passwords"><input id="show_reset_passwords" type="checkbox" checked={showResetPasswords} onChange={(event) => setShowResetPasswords(event.target.checked)} /> Show passwords</label>
+            <button className="button button-primary" type="submit" disabled={resetting || resetTargets.length === 0}>{resetting ? <LoaderCircle className="spin" size={14} /> : <KeyRound size={14} />} Reset password</button>
+            <p className="help-text">Use at least {PASSWORD_RESET_MIN_LENGTH} characters. Passwords are not displayed or logged.</p>
           </form>
         </div> : <div className="notice settings-note"><CircleHelp size={15} /><span>Only an administrator can create additional inspector accounts.</span></div>}
       </section>

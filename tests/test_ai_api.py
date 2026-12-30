@@ -1,13 +1,14 @@
 """AI / analysis API test. Run while the backend is running:  python tests/test_ai_api.py
 Works whether or not a trained model exists, and deletes the records it creates."""
 import io
+import os
 import sys
 
 import numpy as np
 from _auth import client as requests
 from PIL import Image, ImageDraw
 
-BASE = "http://127.0.0.1:8000"
+BASE = os.environ.get("COATGUARD_API_BASE", "http://127.0.0.1:8000")
 results = []
 
 

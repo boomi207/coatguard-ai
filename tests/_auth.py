@@ -4,7 +4,7 @@ import sys
 
 import requests
 
-BASE = "http://127.0.0.1:8000"
+BASE = os.environ.get("COATGUARD_API_BASE", "http://127.0.0.1:8000")
 client = requests.Session()
 
 account = {

@@ -2,12 +2,13 @@
 """Inspection API test. Run while the backend is running:  python tests/test_inspections_api.py
 It deletes the test records it creates."""
 import io
+import os
 import sys
 
 from _auth import client as requests
 from PIL import Image
 
-BASE = "http://127.0.0.1:8000"
+BASE = os.environ.get("COATGUARD_API_BASE", "http://127.0.0.1:8000")
 results = []
 
 
@@ -47,6 +48,13 @@ r = requests.put(f"{BASE}/inspections/{iid}/review", json={"decision": "Correcte
 check("corrected without class -> 400", r.status_code == 400, r.text)
 r = requests.put(f"{BASE}/inspections/{iid}/review", json={"decision": "Maybe", "inspector_name": "Tester"})
 check("bad decision -> 400", r.status_code == 400, r.text)
+r = requests.put(f"{BASE}/inspections/{iid}/review", json={"decision": "Corrected", "inspector_name": "Tester", "human_correction": "Not A Class"})
+check("corrected invalid class -> 400", r.status_code == 400, r.text)
+before_correction = requests.get(f"{BASE}/inspections/{iid}").json()
+for decision in ("Accepted", "Rejected"):
+    r = requests.put(f"{BASE}/inspections/{iid}/review", json={"decision": decision, "inspector_name": "Tester", "human_correction": "Paint Chips"})
+    check(f"{decision.lower()} with correction -> 400", r.status_code == 400, r.text)
+check("rejected correction reviews do not modify record", requests.get(f"{BASE}/inspections/{iid}").json() == before_correction)
 r = requests.put(f"{BASE}/inspections/{iid}/review", json={"decision": "Corrected", "inspector_name": "Tester", "human_correction": "Paint Chips", "inspector_notes": "api test"})
 check("save review", r.ok and r.json()["inspector_decision"] == "Corrected" and r.json()["human_correction"] == "Paint Chips", r.text)
 check("review marks Reviewed", r.ok and r.json()["inspection_status"] == "Reviewed")

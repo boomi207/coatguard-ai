@@ -1,6 +1,3 @@
-
-"""Secure authentication API for CoatGuard AI."""
-
 import hashlib
 import hmac
 import os
@@ -87,6 +84,11 @@ class SignupInput(BaseModel):
 class LoginInput(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=1, max_length=128)
+
+
+class ResetPasswordInput(BaseModel):
+    email: EmailStr
+    new_password: str = Field(..., min_length=12, max_length=128)
 
 
 def public_user(row):
@@ -265,16 +267,112 @@ def create_inspector(body: SignupInput, request: Request):
     return {"message": "Inspector account created."}
 
 
-# Failed logins per email, kept in memory (enough for a single server process).
-FAILED_LOGINS: dict[str, list[float]] = {}
-MAX_FAILURES, WINDOW_SECONDS = 5, 300
+@router.post("/reset-password")
+def reset_password(body: ResetPasswordInput, request: Request):
+    require_admin(request)
+    email = str(body.email).strip().lower()
+    salt, digest = hash_password(body.new_password)
+
+    with db.get_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE users
+            SET password_salt = ?, password_hash = ?
+            WHERE email = ?
+            """,
+            (salt, digest, email),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="User not found.")
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)",
+            (email,),
+        )
+
+    _clear_login_failures(("acct", email))
+    return {"message": "Password reset successfully."}
+
+
+# Login throttling is process-local and bounded. For multi-worker or multi-host
+# deployments, front this with a shared limiter/proxy; this store is not shared.
+def _now() -> float:
+    return time.time()
+
+
+MAX_FAILURES = int(os.getenv("COATGUARD_MAX_LOGIN_FAILURES", "5"))
+LOGIN_WINDOW_SECONDS = max(1, int(os.getenv("COATGUARD_LOGIN_WINDOW_SECONDS", "300")))
+MAX_IP_LOGIN_FAILURES = int(os.getenv("COATGUARD_MAX_IP_LOGIN_FAILURES", "20"))
+MAX_TRACKED_LOGIN_KEYS = max(2, int(os.getenv("COATGUARD_MAX_TRACKED_LOGIN_KEYS", "10000")))
+WINDOW_SECONDS = LOGIN_WINDOW_SECONDS  # backwards-compatible alias
+TRUSTED_PROXY_IPS = {
+    ip.strip()
+    for ip in os.getenv("COATGUARD_TRUSTED_PROXY_IPS", "").split(",")
+    if ip.strip()
+}
+
+_LOGIN_FAILURES: dict[tuple[str, str], list[float]] = {}
+_DUMMY_CREDENTIALS: tuple[str, str] | None = None
+
+
+def _dummy_credentials() -> tuple[str, str]:
+    global _DUMMY_CREDENTIALS
+    if _DUMMY_CREDENTIALS is None:
+        _DUMMY_CREDENTIALS = hash_password(secrets.token_urlsafe(32))
+    return _DUMMY_CREDENTIALS
+
+
+def _client_ip(request: Request) -> str:
+    peer = request.client.host if request.client else "unknown"
+    if peer in TRUSTED_PROXY_IPS:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",", 1)[0].strip() or peer
+    return peer
+
+
+def _prune_login_failures(now: float) -> None:
+    for key, stamps in list(_LOGIN_FAILURES.items()):
+        fresh = [t for t in stamps if now - t < LOGIN_WINDOW_SECONDS]
+        if fresh:
+            _LOGIN_FAILURES[key] = fresh
+        else:
+            del _LOGIN_FAILURES[key]
+
+
+def _failure_keys(client_ip: str, email: str) -> tuple[tuple[str, str], tuple[str, str]]:
+    return ("acct", email), ("ip", client_ip)
+
+
+def _recent_failure_count(key: tuple[str, str], now: float) -> int:
+    return len([t for t in _LOGIN_FAILURES.get(key, []) if now - t < LOGIN_WINDOW_SECONDS])
+
+
+def _record_login_failure(keys: tuple[tuple[str, str], tuple[str, str]], now: float) -> None:
+    _prune_login_failures(now)
+    for key in keys:
+        _LOGIN_FAILURES.setdefault(key, []).append(now)
+    if len(_LOGIN_FAILURES) > MAX_TRACKED_LOGIN_KEYS:
+        ordered = sorted(
+            _LOGIN_FAILURES.items(),
+            key=lambda item: max(item[1]) if item[1] else 0.0,
+        )
+        for key, _ in ordered[: len(_LOGIN_FAILURES) - MAX_TRACKED_LOGIN_KEYS]:
+            _LOGIN_FAILURES.pop(key, None)
+
+
+def _clear_login_failures(key: tuple[str, str]) -> None:
+    _LOGIN_FAILURES.pop(key, None)
 
 
 @router.post("/login")
-def login(body: LoginInput, response: Response):
+def login(body: LoginInput, request: Request, response: Response):
     email = str(body.email).strip().lower()
-    recent = [t for t in FAILED_LOGINS.get(email, []) if time.time() - t < WINDOW_SECONDS]
-    if len(recent) >= MAX_FAILURES:
+    now = _now()
+    acct_key, ip_key = _failure_keys(_client_ip(request), email)
+    if (
+        _recent_failure_count(acct_key, now) >= MAX_FAILURES
+        or _recent_failure_count(ip_key, now) >= MAX_IP_LOGIN_FAILURES
+    ):
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in 5 minutes.")
 
     with db.get_conn() as conn:
@@ -283,22 +381,25 @@ def login(body: LoginInput, response: Response):
             (email,),
         ).fetchone()
 
-    if (
-        row is None
-        or not row["active"]
-        or not verify_password(
+    password_ok = False
+    if row is not None and row["active"]:
+        password_ok = verify_password(
             body.password,
             row["password_salt"],
             row["password_hash"],
         )
-    ):
-        FAILED_LOGINS[email] = recent + [time.time()]
+    else:
+        salt, digest = _dummy_credentials()
+        verify_password(body.password, salt, digest)
+
+    if row is None or not row["active"] or not password_ok:
+        _record_login_failure((acct_key, ip_key), now)
         raise HTTPException(
             status_code=401,
             detail="Invalid email or password.",
         )
 
-    FAILED_LOGINS.pop(email, None)
+    _clear_login_failures(acct_key)
     create_session(row["id"], response)
 
     return {"user": public_user(row)}
